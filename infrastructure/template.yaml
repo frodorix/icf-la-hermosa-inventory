@@ -1,0 +1,197 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: ICF La Hermosa Church Inventory Management System
+
+Globals:
+  Function:
+    Timeout: 30
+    Runtime: nodejs20.x
+    MemorySize: 512
+    Environment:
+      Variables:
+        TABLE_NAME: !Ref InventoryTable
+        JWT_SECRET: !Ref JWTSecret
+        AWS_NODEJS_CONNECTION_REUSE_ENABLED: 1
+
+Parameters:
+  JWTSecret:
+    Type: String
+    Description: Secret key for JWT token generation
+    NoEcho: true
+    Default: change-this-in-production-use-secrets-manager
+
+Resources:
+  # DynamoDB Table
+  InventoryTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: ICFLaHermosaInventory
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+      StreamSpecification:
+        StreamViewType: NEW_AND_OLD_IMAGES
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      Tags:
+        - Key: Project
+          Value: ICFLaHermosa
+        - Key: Environment
+          Value: Production
+
+  # API Gateway
+  InventoryApi:
+    Type: AWS::Serverless::Api
+    Properties:
+      Name: ICFLaHermosaInventoryAPI
+      StageName: prod
+      Cors:
+        AllowMethods: "'GET,POST,PUT,DELETE,OPTIONS'"
+        AllowHeaders: "'Content-Type,Authorization'"
+        AllowOrigin: "'*'"
+      Auth:
+        DefaultAuthorizer: NONE
+
+  # Authentication Functions
+  LoginFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../lambda/auth/
+      Handler: login.handler
+      Description: User login and JWT token generation
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref InventoryTable
+      Events:
+        LoginApi:
+          Type: Api
+          Properties:
+            RestApiId: !Ref InventoryApi
+            Path: /auth/login
+            Method: POST
+
+  # Inventory Functions
+  ListInventoryFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../lambda/inventory/
+      Handler: handler.listItems
+      Description: List all inventory items or filter by area
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref InventoryTable
+      Events:
+        ListApi:
+          Type: Api
+          Properties:
+            RestApiId: !Ref InventoryApi
+            Path: /inventory
+            Method: GET
+
+  GetInventoryItemFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../lambda/inventory/
+      Handler: handler.getItem
+      Description: Get a single inventory item by ID
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref InventoryTable
+      Events:
+        GetApi:
+          Type: Api
+          Properties:
+            RestApiId: !Ref InventoryApi
+            Path: /inventory/{id}
+            Method: GET
+
+  CreateInventoryItemFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../lambda/inventory/
+      Handler: handler.createItem
+      Description: Create a new inventory item
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref InventoryTable
+      Events:
+        CreateApi:
+          Type: Api
+          Properties:
+            RestApiId: !Ref InventoryApi
+            Path: /inventory
+            Method: POST
+
+  UpdateInventoryItemFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../lambda/inventory/
+      Handler: handler.updateItem
+      Description: Update an existing inventory item
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref InventoryTable
+      Events:
+        UpdateApi:
+          Type: Api
+          Properties:
+            RestApiId: !Ref InventoryApi
+            Path: /inventory/{id}
+            Method: PUT
+
+  DeleteInventoryItemFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: ../lambda/inventory/
+      Handler: handler.deleteItem
+      Description: Delete an inventory item
+      Policies:
+        - DynamoDBCrudPolicy:
+            TableName: !Ref InventoryTable
+      Events:
+        DeleteApi:
+          Type: Api
+          Properties:
+            RestApiId: !Ref InventoryApi
+            Path: /inventory/{id}
+            Method: DELETE
+
+Outputs:
+  ApiEndpoint:
+    Description: API Gateway endpoint URL
+    Value: !Sub "https://${InventoryApi}.execute-api.${AWS::Region}.amazonaws.com/prod/"
+    Export:
+      Name: ICFLaHermosaApiEndpoint
+
+  TableName:
+    Description: DynamoDB table name
+    Value: !Ref InventoryTable
+    Export:
+      Name: ICFLaHermosaTableName
+
+  TableArn:
+    Description: DynamoDB table ARN
+    Value: !GetAtt InventoryTable.Arn
+    Export:
+      Name: ICFLaHermosaTableArn
